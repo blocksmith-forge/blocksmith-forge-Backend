@@ -1,7 +1,9 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
 import { Server, IncomingMessage, ServerResponse } from 'http';
 import { Horizon } from '@stellar/stellar-sdk';
+import { initializeDatabase, createPool, getPool, getAllPools, updatePool, createVolumeMetrics, getVolumeMetrics, recordSwap, getTotalVolume24h } from './db';
 
 const fastify: Fastify.FastifyInstance<Server, IncomingMessage, ServerResponse> = Fastify({
   logger: true,
@@ -12,57 +14,39 @@ fastify.register(cors, {
   origin: '*',
 });
 
+// Register WebSocket
+fastify.register(websocket);
+
 // Stellar Horizon configuration
 const HORIZON_URL = process.env.HORIZON_URL || 'https://horizon-testnet.stellar.org';
 const server = new Horizon.Server(HORIZON_URL);
 
-// In-memory storage for metrics (in production, use a database)
-interface PoolMetrics {
-  poolId: string;
-  tokenA: string;
-  tokenB: string;
-  reserveA: number;
-  reserveB: number;
-  totalLiquidity: number;
-  lpTokenSupply: number;
-  lastUpdated: Date;
-}
+// WebSocket connection for real-time updates
+fastify.register(async function (fastify) {
+  fastify.get('/ws', { websocket: true }, (connection, req) => {
+    connection.socket.send(JSON.stringify({ type: 'connected', message: 'WebSocket connected' }));
 
-interface VolumeMetrics {
-  poolId: string;
-  volume24h: number;
-  volume7d: number;
-  totalVolume: number;
-  lastUpdated: Date;
-}
+    connection.socket.on('message', (message: string) => {
+      try {
+        const data = JSON.parse(message.toString());
+      } catch (error) {
+        console.error('Error parsing WebSocket message:', error);
+      }
+    });
 
-const poolMetrics: Map<string, PoolMetrics> = new Map();
-const volumeMetrics: Map<string, VolumeMetrics> = new Map();
+    connection.socket.on('close', () => {
+      console.log('WebSocket connection closed');
+    });
+  });
+});
 
-// Initialize with sample data
-function initializeSampleData() {
-  const samplePool: PoolMetrics = {
-    poolId: 'GAMMPOOL123456789',
-    tokenA: 'XLM',
-    tokenB: 'USDC',
-    reserveA: 1000000,
-    reserveB: 500000,
-    totalLiquidity: 1500000,
-    lpTokenSupply: 707106,
-    lastUpdated: new Date(),
-  };
-
-  const sampleVolume: VolumeMetrics = {
-    poolId: 'GAMMPOOL123456789',
-    volume24h: 250000,
-    volume7d: 1500000,
-    totalVolume: 10000000,
-    lastUpdated: new Date(),
-  };
-
-  poolMetrics.set(samplePool.poolId, samplePool);
-  volumeMetrics.set(sampleVolume.poolId, sampleVolume);
-}
+const broadcastUpdate = (type: string, data: any) => {
+  fastify.websocketServer.clients.forEach((client: any) => {
+    if (client.readyState === 1) {
+      client.send(JSON.stringify({ type, data }));
+    }
+  });
+};
 
 // Health check endpoint
 fastify.get('/health', async (request, reply) => {
@@ -71,7 +55,7 @@ fastify.get('/health', async (request, reply) => {
 
 // Get all pools
 fastify.get('/api/pools', async (request, reply) => {
-  const pools = Array.from(poolMetrics.values());
+  const pools = await getAllPools();
   return { pools, count: pools.length };
 });
 
@@ -80,7 +64,7 @@ fastify.get<{ Params: { poolId: string } }>(
   '/api/pools/:poolId',
   async (request, reply) => {
     const { poolId } = request.params;
-    const pool = poolMetrics.get(poolId);
+    const pool = await getPool(poolId);
 
     if (!pool) {
       reply.code(404).send({ error: 'Pool not found' });
@@ -96,7 +80,7 @@ fastify.get<{ Params: { poolId: string } }>(
   '/api/pools/:poolId/volume',
   async (request, reply) => {
     const { poolId } = request.params;
-    const volume = volumeMetrics.get(poolId);
+    const volume = await getVolumeMetrics(poolId);
 
     if (!volume) {
       reply.code(404).send({ error: 'Volume metrics not found' });
@@ -109,11 +93,7 @@ fastify.get<{ Params: { poolId: string } }>(
 
 // Get 24h trading volume across all pools
 fastify.get('/api/volume/24h', async (request, reply) => {
-  let totalVolume24h = 0;
-  volumeMetrics.forEach((metrics) => {
-    totalVolume24h += metrics.volume24h;
-  });
-
+  const totalVolume24h = await getTotalVolume24h();
   return { totalVolume24h, timestamp: new Date().toISOString() };
 });
 
@@ -122,7 +102,7 @@ fastify.get<{ Params: { poolId: string } }>(
   '/api/pools/:poolId/reserves',
   async (request, reply) => {
     const { poolId } = request.params;
-    const pool = poolMetrics.get(poolId);
+    const pool = await getPool(poolId);
 
     if (!pool) {
       reply.code(404).send({ error: 'Pool not found' });
@@ -130,65 +110,36 @@ fastify.get<{ Params: { poolId: string } }>(
     }
 
     return {
-      reserveA: pool.reserveA,
-      reserveB: pool.reserveB,
-      lastUpdated: pool.lastUpdated,
+      reserveA: pool.reserve_a,
+      reserveB: pool.reserve_b,
+      lastUpdated: pool.updated_at,
     };
   }
 );
 
-// Update pool metrics (simulated - in production, this would be triggered by blockchain events)
-fastify.post<{ Body: PoolMetrics }>(
+// Update pool metrics
+fastify.post<{ Body: any }>(
   '/api/pools/:poolId/update',
   async (request, reply) => {
     const { poolId } = request.params;
     const updates = request.body;
 
-    const existingPool = poolMetrics.get(poolId);
-    if (existingPool) {
-      const updatedPool = {
-        ...existingPool,
-        ...updates,
-        lastUpdated: new Date(),
-      };
-      poolMetrics.set(poolId, updatedPool);
-      return updatedPool;
-    }
-
-    const newPool = {
-      ...updates,
-      lastUpdated: new Date(),
-    };
-    poolMetrics.set(poolId, newPool);
-    return newPool;
+    const updatedPool = await updatePool(poolId, updates);
+    broadcastUpdate('pool_update', updatedPool);
+    return updatedPool;
   }
 );
 
-// Record a swap (simulated volume tracking)
+// Record a swap
 fastify.post<{
   Body: { poolId: string; amountIn: number; amountOut: number };
 }>('/api/swaps/record', async (request, reply) => {
-  const { poolId, amountIn, amountOut } = request.body;
+  const { poolId, amountIn } = request.body;
 
-  let volume = volumeMetrics.get(poolId);
-  if (!volume) {
-    volume = {
-      poolId,
-      volume24h: 0,
-      volume7d: 0,
-      totalVolume: 0,
-      lastUpdated: new Date(),
-    };
-  }
+  await recordSwap(poolId, amountIn);
+  broadcastUpdate('swap_recorded', { poolId, amountIn });
 
-  volume.volume24h += amountIn;
-  volume.volume7d += amountIn;
-  volume.totalVolume += amountIn;
-  volume.lastUpdated = new Date();
-
-  volumeMetrics.set(poolId, volume);
-
-  return { success: true, volume };
+  return { success: true };
 });
 
 // Get Stellar account information
@@ -214,7 +165,7 @@ fastify.get<{ Params: { accountId: string } }>(
 // Start the server
 const start = async () => {
   try {
-    initializeSampleData();
+    await initializeDatabase();
 
     const port = parseInt(process.env.PORT || '3000', 10);
     const host = process.env.HOST || '0.0.0.0';
