@@ -1,49 +1,38 @@
 # Security Policy
 
-## Supported scope
-
-This repository's supported scope is the Node.js API, PostgreSQL integration, configuration, and Stellar Horizon proxy.
-
 ## Threat model
 
-Potential adversaries include unauthenticated HTTP callers, malicious web origins, malformed clients, database credential attackers, and Horizon outage/integrity conditions.
-
-Controls include:
-
-- Bearer mutation authentication in configured deployments
-- Production startup enforcement for a strong mutation key
-- CORS origin allowlisting
-- Fastify rate limiting
-- Strict pool/account identifier validation
-- Safe-integer and non-negative amount validation
-- Fixed SQL update column allowlist
-- PostgreSQL constraints and transactional swap writes
-- Least-privilege database role guidance
+| Asset                          | Threat                                         | Mitigation                                                                                   | Test coverage                                                                                            |
+| ------------------------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Pool and volume records        | Forged or malformed writes                     | Bearer key, strict schemas, safe integer checks, SQL parameter binding, fixed update columns | `test/server.test.ts`: mutation authorization and validation; `test/db.test.ts`: allowlisted update path |
+| API availability               | Request floods                                 | Global Fastify rate limiting and 1 MiB request body limit                                    | `test/server.test.ts`: limit returns 429                                                                 |
+| Browser-accessible API         | Untrusted cross-origin reads                   | Exact CORS origin allowlist; disallowed origins receive no allow-origin header               | `test/server.test.ts`: disallowed-origin response                                                        |
+| Internal service configuration | Secret exposure in logs or source              | Environment-only secrets, redacted authorization/cookie headers, safe error responses        | No automated secret/log assertion yet (**TODO**)                                                         |
+| PostgreSQL data                | SQL injection or accidental negative metrics   | Parameterized values, fixed column mapping, database non-negative checks                     | `test/db.test.ts`; real PostgreSQL integration in `test/db.integration.test.ts`                          |
+| Horizon account query          | Invalid IDs and transient upstream failure     | Stellar StrKey checksum validation and bounded retry/backoff for transient failures          | `test/server.test.ts`: invalid ID, retry, and not-found cases                                            |
+| Chain-derived metrics          | Fake, duplicated, stale, or reorganized events | **Not implemented**; a trusted contract event indexer and durable ledger cursor are required | **TODO: blocked on contract ABI and RPC requirements**                                                   |
 
 ## Known limitations
 
-- `API_MUTATION_KEY` is a shared secret, not identity or role management.
-- Horizon account data depends on upstream availability and integrity.
-- Swap recording is not cryptographically tied to a Stellar transaction.
-- In-process WebSocket state is not durable or multi-instance coordinated.
-- PostgreSQL TLS verification is enabled only when `DB_SSL=true`.
+- Mutation API authentication is a shared bearer key, not operator identity, roles, or per-action authorization.
+- Swap amounts and pool metrics are caller supplied and are not tied to finalized Soroban events.
+- No event idempotency, durable ledger checkpoint, missed-ledger replay, or reorg correction exists.
+- WebSocket updates are in-memory and are not replayable across reconnects or process replicas.
+- Horizon retry is bounded but has no explicit request deadline or circuit breaker.
+- Database startup creates missing tables but does not migrate an existing schema.
+- Automated log redaction of authorization and cookie headers is configured; a focused secret-leak test is still needed.
 
 ## Reporting a vulnerability
 
-Do not open a public issue for a suspected vulnerability. Email the maintainers at the security contact listed in the repository organization profile and include:
+Please report suspected vulnerabilities privately to **TODO: provide a monitored security contact email or disclosure URL**. Do not include production credentials, private keys, or personal data in a report. Include the affected component, reproducible steps, impact, and a suggested mitigation where possible.
 
-- affected component and version
-- reproducible steps
-- impact assessment
-- proposed mitigation, if available
+We will acknowledge reports and coordinate disclosure after a fix or mitigation is available. This repository's [AUDIT.md](AUDIT.md) is an internal review, not an independent security audit.
 
-We will acknowledge reports promptly, work on a coordinated fix, and publish a disclosure only after a fix or mitigation is available.
+## Operational guidance
 
-## Operational recommendations
-
-- Use a secrets manager for `API_MUTATION_KEY`, database credentials, and Horizon configuration.
-- Run PostgreSQL with a dedicated least-privilege role.
-- Deploy behind TLS.
-- Restrict CORS to production frontend origins.
-- Restrict mutation access to trusted indexer/operator networks.
-- Monitor 401/403/429/500 rates and database connection saturation.
+- Set `API_MUTATION_KEY` from a secret manager; never commit it.
+- Use a dedicated least-privilege PostgreSQL role and TLS where required.
+- Set exact production `CORS_ORIGIN` values and serve the API behind TLS.
+- Restrict mutation routes to trusted operator/indexer networks.
+- Rotate the shared mutation key when staff or service ownership changes.
+- Configure upstream gateway rate limiting if clients share a proxy IP; Fastify does not trust forwarded headers by default.

@@ -2,60 +2,63 @@
 
 ## Runtime
 
-The service is a Node.js TypeScript application built with Fastify. `src/start.ts` validates environment configuration, initializes PostgreSQL, and starts the listener. `src/index.ts` builds an import-safe Fastify instance for testing and embedding.
+The backend is a Node.js/TypeScript service using Fastify and PostgreSQL. `src/config.ts` validates environment values without logging their contents. `src/start.ts` validates startup requirements, initializes the database, and manages graceful shutdown. `src/index.ts` builds the REST/WebSocket application.
 
 ## Components
 
-| Component       | Responsibility                                   |
-| --------------- | ------------------------------------------------ |
-| `src/start.ts`  | Environment validation and process lifecycle     |
-| `src/index.ts`  | HTTP, WebSocket, CORS, rate limiting, validation |
-| `src/db.ts`     | PostgreSQL schema and metrics operations         |
-| Stellar Horizon | Public account lookup                            |
+| Component                     | Responsibility                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------ |
+| `src/config.ts`               | Environment schema, production requirements, CORS origins                            |
+| `src/start.ts`                | Startup, database initialization, graceful shutdown                                  |
+| `src/index.ts`                | Versioned routes, input validation, error envelopes, OpenAPI, HTTP security controls |
+| `src/db.ts`                   | PostgreSQL pool/volume queries and bounded pool pagination                           |
+| `scripts/generate-openapi.ts` | Generate the checked-in API contract                                                 |
+| `test/db.integration.test.ts` | Verify database behavior against PostgreSQL                                          |
+| Stellar Horizon               | Public account reads with bounded retries                                            |
 
-## Data flow
+## Request/data flow
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Fastify API
     participant P as PostgreSQL
-    participant H as Horizon
+    participant H as Stellar Horizon
 
-    C->>A: GET /api/pools
-    A->>P: SELECT pool rows
-    P-->>A: Pool rows
-    A-->>C: JSON response
+    C->>A: GET /api/v1/pools?limit&offset
+    A->>A: Validate query and apply rate limit
+    A->>P: Parameterized bounded SELECT + count
+    P-->>A: Pool page
+    A-->>C: JSON page
 
-    C->>A: POST /api/swaps/record
-    A->>A: Authenticate + validate
-    A->>P: Transactional volume update
+    C->>A: GET /api/v1/accounts/:accountId
+    A->>A: Validate Stellar StrKey
+    A->>H: Account request with bounded retry
+    H-->>A: Account data
+    A-->>C: Normalized JSON
+
+    C->>A: POST /api/v1/swaps/record
+    A->>A: Bearer authentication + strict schema validation
+    A->>P: Transactional counter update
     P-->>A: Commit
-    A-->>C: success
-    A-->>C: WebSocket broadcast
-
-    C->>A: GET /api/accounts/:id
-    A->>H: account lookup
-    H-->>A: account record
-    A-->>C: normalized JSON
+    A-->>C: Standard success response
+    A-->>C: Process-local WebSocket broadcast
 ```
 
-## Storage
+## Storage and trust boundaries
 
-PostgreSQL stores pools and volume metrics. Numeric metric fields use `NUMERIC(20,0)` with non-negative checks. API values must be JavaScript safe integers. Pool update keys are allowlisted and mapped to fixed SQL columns.
+PostgreSQL stores pool and volume records. Numeric columns use non-negative `NUMERIC(20,0)` constraints. Runtime inputs are bounded to JavaScript safe integers. User-controlled values are passed as SQL parameters; update column names come from a fixed allowlist.
 
-## Security boundaries
+Pool and swap write endpoints trust an authenticated caller. They do not prove that the provided values correspond to Soroban contract state. The repository has no contract event ABI or RPC event source, so chain ingestion, idempotency, ledger cursor recovery, and reorg correction are not implemented.
 
-- Read endpoints are public.
-- Mutation endpoints require `Authorization: Bearer <API_MUTATION_KEY>` when configured.
-- Production startup refuses to run without a sufficiently long mutation key.
-- CORS origins default to localhost and can be configured.
-- Request bodies are bounded semantically and field allowlists prevent SQL identifier injection.
+## API compatibility
 
-## Known limitations
+New routes use `/api/v1`. The previous `/api/...` paths remain registered as aliases. `openapi/openapi.json` is generated from Fastify route schemas and checked for drift in CI.
 
-- Schema setup is implemented as startup SQL, not a versioned migration system.
-- Swap recording is an external indexing write; it does not verify a Stellar transaction.
-- Volume counters require at least one later swap to evaluate time-window boundaries.
-- WebSocket broadcasts are process-local and do not scale across multiple replicas.
-- No distributed cache or queue is included.
+## Operational limitations
+
+- Database setup is not a versioned migration system.
+- Volume counters are not calculated from timestamped swap events.
+- WebSocket messages are process-local, not durable, and not synchronized across replicas.
+- Horizon retries have bounded exponential delays but no explicit application-level deadline.
+- The generated API spec does not describe Soroban contract calls; no ABI is available.

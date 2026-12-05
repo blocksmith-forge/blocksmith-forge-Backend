@@ -1,114 +1,115 @@
 # Blocksmith Forge Backend
 
 [![CI](https://github.com/blocksmith-forge/blocksmith-forge-Backend/actions/workflows/ci.yml/badge.svg)](https://github.com/blocksmith-forge/blocksmith-forge-Backend/actions/workflows/ci.yml)
-![Coverage](https://img.shields.io/badge/coverage-91.5%25-brightgreen)
-![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-An authenticated PostgreSQL-backed metrics API and Stellar Horizon gateway for Blocksmith Forge DeFi pool data.
+TypeScript API service for Blocksmith Forge pool metrics and public Stellar account data.
 
-## Problem and solution
+## What this service does
 
-DeFi frontends need reliable pool reserves, trading volume, account data, and real-time updates without coupling presentation code directly to a chain node. This service validates and exposes that data over REST and WebSocket, stores indexable metrics in PostgreSQL, and reads public account state from Stellar Horizon.
+The service exposes PostgreSQL-backed pool and volume metrics, provides a read-only Stellar Horizon account endpoint, and broadcasts process-local update notifications over WebSocket. Pool and swap metric writes are accepted through authenticated API endpoints.
 
-## Features
-
-- Pool reserve and volume metrics
-- 24-hour and 7-day rolling volume counters
-- Stellar Horizon account lookup
-- WebSocket pool/swap update events
-- API mutation authentication
-- Allowlisted pool update fields
-- Safe-integer request validation
-- Health and readiness probes
-- CORS allowlist and rate limiting
+**This checkout does not contain a Soroban event indexer or contract sources.** Caller-supplied metric writes are not verified against chain events.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Frontend[Frontend or operator] -->|REST / WebSocket| API[Fastify API]
-    API -->|validated SQL| DB[(PostgreSQL)]
-    API -->|Horizon calls| Horizon[Stellar Horizon]
+    Client[Frontend / operator] -->|REST, WebSocket| API[Fastify API]
+    API -->|bounded parameterized queries| DB[(PostgreSQL)]
+    API -->|validated account lookup + retry| Horizon[Stellar Horizon]
     Horizon --> Stellar[Stellar network]
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/API.md](docs/API.md).
-
 ## Quick start
 
-Requires Node.js 22.12+ and PostgreSQL.
+Requires Docker and Docker Compose.
 
 ```bash
 git clone https://github.com/blocksmith-forge/blocksmith-forge-Backend.git
 cd blocksmith-forge-Backend
 cp .env.example .env
-npm ci
-npm run build
-npm start
+# Replace the placeholder DB_PASSWORD and API_MUTATION_KEY values in .env.
+docker compose up --build
 ```
 
-Configure `DB_*`, `CORS_ORIGIN`, and `API_MUTATION_KEY` before production startup. Production startup requires `API_MUTATION_KEY` to be at least 32 characters.
+The API listens on `http://localhost:3000`. To stop it, use `Ctrl+C` and run `docker compose down`.
 
-## Usage
+## API endpoints
 
-```bash
-# Health
-curl http://localhost:3000/health
+All new clients should use `/api/v1`. The previous `/api` route paths remain as compatibility aliases.
 
-# Pools
-curl http://localhost:3000/api/pools
+| Method | Path                              | Purpose                            | Auth       |
+| ------ | --------------------------------- | ---------------------------------- | ---------- |
+| `GET`  | `/health`                         | Liveness probe                     | No         |
+| `GET`  | `/ready`                          | PostgreSQL readiness probe         | No         |
+| `GET`  | `/openapi.json`                   | Generated OpenAPI 3 document       | No         |
+| `GET`  | `/api/v1/pools?limit=50&offset=0` | Bounded pool listing               | No         |
+| `GET`  | `/api/v1/pools/:poolId`           | Pool details                       | No         |
+| `GET`  | `/api/v1/pools/:poolId/reserves`  | Pool reserves                      | No         |
+| `GET`  | `/api/v1/pools/:poolId/volume`    | Pool volume metrics                | No         |
+| `GET`  | `/api/v1/volume/24h`              | Aggregate 24-hour volume counter   | No         |
+| `GET`  | `/api/v1/accounts/:accountId`     | Stellar Horizon account query      | No         |
+| `POST` | `/api/v1/pools/:poolId/update`    | Update pool metrics                | Bearer key |
+| `POST` | `/api/v1/swaps/record`            | Record caller-supplied swap volume | Bearer key |
+| `GET`  | `/ws` (WebSocket)                 | Process-local update events        | No         |
 
-# 24h aggregate volume
-curl http://localhost:3000/api/volume/24h
+Pool listing supports `limit` from 1 to 100 and `offset` from 0 to 1,000,000,000. Errors use:
 
-# Authenticated pool update
-curl -X POST http://localhost:3000/api/pools/pool-1/update \
-  -H "Authorization: Bearer ${API_MUTATION_KEY}" \
-  -H "Content-Type: application/json" \
-  -d '{"reserveA":1000,"reserveB":2000}'
-
-# Authenticated swap recording
-curl -X POST http://localhost:3000/api/swaps/record \
-  -H "Authorization: Bearer ${API_MUTATION_KEY}" \
-  -H "Content-Type: application/json" \
-  -d '{"poolId":"pool-1","amountIn":100,"amountOut":95}'
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed",
+    "requestId": "req-1"
+  }
+}
 ```
 
-## Testnet and deployed addresses
-
-The service supports a configurable Stellar testnet Horizon URL and does not currently own or deploy smart contracts.
-
-- Horizon testnet URL: configurable through `HORIZON_URL`; default is `https://horizon-testnet.stellar.org`
-- Deployed backend address: **TODO**
-- Deployed contract addresses: **TODO**
-- Demo URL: **TODO**
+Pool updates and swap recording use `Authorization: Bearer <API_MUTATION_KEY>`. In production, `API_MUTATION_KEY` must be explicitly configured and at least 32 characters. See the [API reference](docs/API.md) and generated [OpenAPI document](openapi/openapi.json).
 
 ## Development
 
 ```bash
-npm run dev
+npm ci
+npm run typecheck
+npm run build
 npm test
-npm run test:coverage
+npm run test:integration
 npm run lint
-npm run format
-make deploy
+npm run audit
+npm run openapi:generate
 ```
 
-The coverage report is generated with Vitest/V8. The latest local run measured **91.5% line coverage** and **75.96% branch coverage**. Coverage thresholds are configured in `vitest.config.ts`.
+The PostgreSQL integration test requires `DB_INTEGRATION_TEST=true` and a disposable test database configured with `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. CI starts an isolated PostgreSQL service for it.
+
+## Deployed service
+
+- Deployed backend URL: **TODO**
+- Deployed contract IDs: **TODO**
+- Demo URL: **TODO**
+
+## Known limitations
+
+- Pool and swap updates are caller-submitted; the service does not verify Soroban transactions or contract events.
+- There is no ledger cursor, event deduplication key, missed-ledger recovery, or reorg reconciliation.
+- The contract repository and ABI are not included, so a shared typed contract client cannot be generated here.
+- Volume fields are maintained as counters and are not computed from timestamped swap-event history; they must not be interpreted as exact rolling windows.
+- Database schema creation uses `CREATE TABLE IF NOT EXISTS`, not versioned migrations for existing installations.
+- WebSocket broadcasts are process-local and cannot replay missed updates or synchronize replicas.
+- Horizon requests retry transient failures but have no explicit application-level deadline.
+- No load-test measurements have been collected; see [load-test notes](docs/LOAD_TESTING.md).
 
 ## Roadmap
 
-- Add PostgreSQL migrations instead of startup-only schema creation
-- Add signed/indexed chain event ingestion
-- Add pagination and cursor-based pool queries
-- Add persistent API metrics and tracing
-- Add deployment manifests and production secrets guidance
-- Document deployed backend/contracts when addresses are supplied
+| Milestone              | Deliverable                                                                 | Status                                               |
+| ---------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Input/API hardening    | Validated inputs, paginated pools, standard errors, OpenAPI                 | Implemented in this branch; CI verification pending  |
+| Chain ingestion        | Contract event decoder, durable cursor, idempotency, missed-ledger recovery | Blocked on contract ABI and Soroban RPC requirements |
+| Database operations    | Versioned migrations and deployment rollback procedure                      | Planned                                              |
+| Operational confidence | Production-like load test and recorded environment/results                  | Planned; no measurements yet                         |
+| Contract client        | Generated typed client shared with the contracts repository                 | Blocked on repository/ABI access                     |
 
-## Security
+## License and contributing
 
-Do not expose mutation endpoints without a strong `API_MUTATION_KEY`. Database credentials and Horizon URLs must be supplied explicitly in production. See [SECURITY.md](SECURITY.md).
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+MIT licensed; see [LICENSE](LICENSE). Contributions are described in [CONTRIBUTING.md](CONTRIBUTING.md), and security reporting guidance is in [SECURITY.md](SECURITY.md).

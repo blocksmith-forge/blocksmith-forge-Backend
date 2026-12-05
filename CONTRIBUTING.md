@@ -38,3 +38,7 @@ Use conventional commits, for example:
 - `fix(db): prevent negative swap amounts`
 - `test(api): cover pool update authorization`
 - `docs(readme): add quick start`
+
+## Branch protection recommendations
+
+For the default branch, require the CI workflow to pass before merge and require at least one approving review. Dismiss stale approvals when new commits are pushed, require conversation resolution, and disallow force pushes and branch deletion.

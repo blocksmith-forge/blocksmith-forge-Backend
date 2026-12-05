@@ -1,61 +1,59 @@
 # API Reference
 
-Base URL: `http://localhost:3000` by default.
+The versioned API base path is `/api/v1`. Existing `/api` endpoints remain as compatibility aliases. The generated document is [`openapi/openapi.json`](../openapi/openapi.json), served at `/openapi.json`.
 
-## Read endpoints
+## Health
 
-### `GET /health`
+| Method | Path            | Description             |
+| ------ | --------------- | ----------------------- |
+| `GET`  | `/health`       | Process liveness        |
+| `GET`  | `/ready`        | PostgreSQL connectivity |
+| `GET`  | `/openapi.json` | OpenAPI 3 specification |
 
-Returns process health.
+## Pool and volume endpoints
 
-### `GET /ready`
+### `GET /api/v1/pools`
 
-Checks PostgreSQL connectivity and returns readiness.
+Query parameters:
 
-### `GET /api/pools`
+- `limit`: integer from 1 to 100; default 50
+- `offset`: integer from 0 to 1,000,000,000; default 0
 
-Returns all pools and a count.
+Returns `{ pools, count, totalCount, limit, offset }`. `totalCount` is represented as a decimal string to preserve exactness.
 
-### `GET /api/pools/:poolId`
+### `GET /api/v1/pools/:poolId`
 
-Returns one pool.
+Returns a pool row. Pool identifiers must match `[A-Za-z0-9_-]{1,255}`.
 
-### `GET /api/pools/:poolId/volume`
+### `GET /api/v1/pools/:poolId/reserves`
 
-Returns 24-hour, 7-day, and total volume metrics.
+Returns reserve A/B and the last database update time.
 
-### `GET /api/pools/:poolId/reserves`
+### `GET /api/v1/pools/:poolId/volume`
 
-Returns reserve values and the pool update timestamp.
+Returns the pool's current volume counters.
 
-### `GET /api/volume/24h`
+### `GET /api/v1/volume/24h`
 
-Returns aggregate 24-hour volume.
+Returns the sum of stored `volume_24h` counters. These counters are not derived from timestamped event history and must not be interpreted as exact rolling-window measurements.
 
-### `GET /api/accounts/:accountId`
+## Stellar account endpoint
 
-Returns normalized public account data from Horizon. The account ID must be a valid public Stellar account ID.
+### `GET /api/v1/accounts/:accountId`
+
+Validates the Stellar StrKey public account and returns the account ID, sequence, and balances from the configured Horizon endpoint. Transient errors receive bounded exponential retry; 404 responses are not retried.
 
 ## Mutation endpoints
 
-Mutation endpoints require `Authorization: Bearer <API_MUTATION_KEY>` whenever the key is configured. Production startup requires the key.
+Both require `Authorization: Bearer <API_MUTATION_KEY>` when a key is configured. Production configuration requires this key. Inputs must use safe integers; swap amounts must be positive.
 
-### `POST /api/pools/:poolId/update`
+### `POST /api/v1/pools/:poolId/update`
 
-Updates allowlisted fields:
+Accepts one or more allowlisted fields: `tokenA`, `tokenB`, `reserveA`, `reserveB`, `totalLiquidity`, `lpTokenSupply`.
 
-- `tokenA`
-- `tokenB`
-- `reserveA`
-- `reserveB`
-- `totalLiquidity`
-- `lpTokenSupply`
+### `POST /api/v1/swaps/record`
 
-Reserve and liquidity values must be non-negative safe integers.
-
-### `POST /api/swaps/record`
-
-Body:
+Request:
 
 ```json
 {
@@ -65,18 +63,22 @@ Body:
 }
 ```
 
-`amountOut`, if supplied, must be a non-negative safe integer. The current implementation uses `amountIn` as the persisted volume amount.
+The current data model records `amountIn` as volume. `amountOut` is accepted for compatibility but is not stored separately. This route does not verify a chain transaction.
 
-## WebSocket
+## Error format
 
-Connect to `/ws`. The server sends a connection event and broadcasts `pool_update` and `swap_recorded` events as JSON.
+Errors use a stable envelope with a request ID:
 
 ```json
 {
-  "type": "swap_recorded",
-  "data": {
-    "poolId": "pool-1",
-    "amountIn": 100
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed",
+    "requestId": "req-1"
   }
 }
 ```
+
+## WebSocket
+
+Connect to `/ws`. Current connections receive a `connected` event; pool and swap mutations broadcast process-local events. The server does not persist or replay events.
