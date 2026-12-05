@@ -4,19 +4,22 @@
   "description": "Off-chain indexing API for Blocksmith-forge DeFi protocol",
   "main": "dist/index.js",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "start": "node dist/start.js",
     "dev": "tsx watch src/start.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "lint": "eslint src test scripts --max-warnings=0",
-    "format": "prettier --write \"**/*.{ts,json,jsonc,md,yml,yaml}\"",
-    "format:check": "prettier --check \"**/*.{ts,json,jsonc,md,yml,yaml}\"",
+    "lint": "eslint src test scripts load-tests --max-warnings=0",
+    "format": "prettier --write \"**/*.{ts,js,json,jsonc,md,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,js,json,jsonc,md,yml,yaml}\"",
     "audit": "npm audit --audit-level=high",
-    "deploy:testnet": "tsx scripts/deploy.ts"
+    "deploy:testnet": "tsx scripts/deploy.ts",
+    "openapi:generate": "tsx scripts/generate-openapi.ts",
+    "test:integration": "vitest run test/db.integration.test.ts"
   },
   "keywords": [
     "stellar",
@@ -33,7 +36,9 @@
   },
   "dependencies": {
     "@fastify/cors": "11.1.0",
+    "@fastify/helmet": "13.2.1",
     "@fastify/rate-limit": "10.3.0",
+    "@fastify/swagger": "9.9.5",
     "@fastify/websocket": "11.2.0",
     "@stellar/stellar-sdk": "17.5.0",
     "dotenv": "17.2.3",

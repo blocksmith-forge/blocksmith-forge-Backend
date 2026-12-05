@@ -1,4 +1,5 @@
 import { Pool, PoolConfig } from "pg";
+import { config } from "./config";
 
 /** A database pool row describing an AMM pool. */
 export interface PoolRow {
@@ -53,6 +54,12 @@ export interface PoolUpdate {
   lpTokenSupply?: number;
 }
 
+/** A bounded page of pool rows. */
+export interface PoolPage {
+  pools: PoolRow[];
+  totalCount: string;
+}
+
 /** Database error raised when a requested pool does not exist. */
 export class PoolNotFoundError extends Error {
   constructor(poolId: string) {
@@ -70,12 +77,12 @@ export class NumericRangeError extends Error {
 }
 
 const poolConfig: PoolConfig = {
-  host: process.env.DB_HOST,
-  port: process.env.DB_PORT ? Number(process.env.DB_PORT) : undefined,
-  database: process.env.DB_NAME,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  ssl: process.env.DB_SSL === "true" ? { rejectUnauthorized: true } : undefined,
+  host: config.DB_HOST,
+  port: config.DB_PORT,
+  database: config.DB_NAME,
+  user: config.DB_USER,
+  password: config.DB_PASSWORD,
+  ssl: config.dbSsl ? { rejectUnauthorized: true } : undefined,
   max: 20,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
@@ -187,12 +194,24 @@ export async function getPool(poolId: string): Promise<PoolRow | null> {
   return result.rows[0] ?? null;
 }
 
-/** Get every pool ordered from newest to oldest. */
-export async function getAllPools(): Promise<PoolRow[]> {
-  const result = await pool.query<PoolRow>(
-    "SELECT * FROM pools ORDER BY created_at DESC",
-  );
-  return result.rows;
+/** Get a stable, bounded pool page and total count. */
+export async function getAllPools(
+  limit: number,
+  offset: number,
+): Promise<PoolPage> {
+  const [poolsResult, countResult] = await Promise.all([
+    pool.query<PoolRow>(
+      "SELECT * FROM pools ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2",
+      [limit, offset],
+    ),
+    pool.query<{ total_count: string }>(
+      "SELECT COUNT(*)::text AS total_count FROM pools",
+    ),
+  ]);
+  return {
+    pools: poolsResult.rows,
+    totalCount: countResult.rows[0].total_count,
+  };
 }
 
 /** Update only allowlisted pool fields. */

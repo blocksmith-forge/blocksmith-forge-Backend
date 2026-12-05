@@ -6,7 +6,7 @@ export default [
     ignores: ['dist/**', 'coverage/**', 'node_modules/**'],
   },
   {
-    files: ['src/**/*.ts', 'test/**/*.ts', 'scripts/**/*.ts', 'vitest.config.ts'],
+    files: ['src/**/*.ts', 'test/**/*.ts', 'scripts/**/*.ts', 'load-tests/**/*.js', 'vitest.config.ts'],
     languageOptions: {
       parser: typescriptParser,
       parserOptions: {

@@ -4,13 +4,21 @@ const state = vi.hoisted(() => ({
   pools: new Map<string, Record<string, unknown>>(),
   volumes: new Map<string, Record<string, unknown>>(),
   accountError: null as unknown,
+  accountCalls: 0,
+  accountFailures: 0,
 }));
 
 vi.mock("../src/db", () => ({
   PoolNotFoundError: class PoolNotFoundError extends Error {},
   closePool: vi.fn(async () => undefined),
   pingDatabase: vi.fn(async () => undefined),
-  getAllPools: vi.fn(async () => Array.from(state.pools.values())),
+  getAllPools: vi.fn(async (limit = 50, offset = 0) => {
+    const pools = Array.from(state.pools.values());
+    return {
+      pools: pools.slice(offset, offset + limit),
+      totalCount: String(pools.length),
+    };
+  }),
   getPool: vi.fn(async (poolId: string) => state.pools.get(poolId) ?? null),
   getTotalVolume24h: vi.fn(async () =>
     Array.from(state.volumes.values()).reduce(
@@ -60,6 +68,11 @@ vi.mock("@stellar/stellar-sdk", () => ({
         return {
           accountId: (accountId: string) => ({
             call: async () => {
+              state.accountCalls += 1;
+              if (state.accountFailures > 0) {
+                state.accountFailures -= 1;
+                throw new Error("Transient Horizon failure");
+              }
               if (state.accountError) throw state.accountError;
               if (
                 accountId ===
@@ -78,6 +91,9 @@ vi.mock("@stellar/stellar-sdk", () => ({
       }
     },
   },
+  StrKey: {
+    isValidEd25519PublicKey: (value: string) => /^G[A-Z2-7]{55}$/.test(value),
+  },
 }));
 
 import { buildServer } from "../src/index";
@@ -86,16 +102,19 @@ beforeEach(() => {
   state.pools.clear();
   state.volumes.clear();
   state.accountError = null;
+  state.accountCalls = 0;
+  state.accountFailures = 0;
 });
 
 describe("Blocksmith Forge API", () => {
   it("reports health and readiness", async () => {
-    const app = buildServer({
+    const app = await buildServer({
       mutationKey: "test-mutation-key-that-is-at-least-32-characters",
     });
     const health = await app.inject({ method: "GET", url: "/health" });
     const ready = await app.inject({ method: "GET", url: "/ready" });
     expect(health.statusCode).toBe(200);
+    expect(health.headers["x-content-type-options"]).toBe("nosniff");
     expect(ready.statusCode).toBe(200);
     await app.close();
   });
@@ -106,10 +125,16 @@ describe("Blocksmith Forge API", () => {
       reserve_a: "100",
       reserve_b: "200",
     });
-    const app = buildServer();
+    const app = await buildServer();
     expect(
       (await app.inject({ method: "GET", url: "/api/pools" })).json().count,
     ).toBe(1);
+    const versioned = await app.inject({
+      method: "GET",
+      url: "/api/v1/pools?limit=1&offset=0",
+    });
+    expect(versioned.statusCode).toBe(200);
+    expect(versioned.json().totalCount).toBe("1");
     expect(
       (await app.inject({ method: "GET", url: "/api/pools/pool-1" }))
         .statusCode,
@@ -126,7 +151,7 @@ describe("Blocksmith Forge API", () => {
   });
 
   it("rejects unauthorized pool updates and swap records", async () => {
-    const app = buildServer({
+    const app = await buildServer({
       mutationKey: "test-mutation-key-that-is-at-least-32-characters",
     });
     state.pools.set("pool-1", { pool_id: "pool-1" });
@@ -146,7 +171,7 @@ describe("Blocksmith Forge API", () => {
   });
 
   it("supports the full pool update and swap flow", async () => {
-    const app = buildServer({
+    const app = await buildServer({
       mutationKey: "test-mutation-key-that-is-at-least-32-characters",
     });
     state.pools.set("pool-1", {
@@ -178,7 +203,7 @@ describe("Blocksmith Forge API", () => {
       url: "/api/pools/pool-1/volume",
     });
     expect(update.statusCode).toBe(200);
-    expect(update.json().reserve_a).toBe(150);
+    expect(update.json().reserve_a).toBe("150");
     expect(swap.statusCode).toBe(200);
     expect(reserves.statusCode).toBe(200);
     expect(volume.statusCode).toBe(200);
@@ -187,7 +212,7 @@ describe("Blocksmith Forge API", () => {
   });
 
   it("rejects unknown update fields and unsafe swap amounts", async () => {
-    const app = buildServer({
+    const app = await buildServer({
       mutationKey: "test-mutation-key-that-is-at-least-32-characters",
     });
     state.pools.set("pool-1", { pool_id: "pool-1" });
@@ -219,7 +244,7 @@ describe("Blocksmith Forge API", () => {
       volume_7d: "25",
       total_volume: "25",
     });
-    const app = buildServer();
+    const app = await buildServer();
     expect(
       (await app.inject({ method: "GET", url: "/api/pools/pool-1/volume" }))
         .statusCode,
@@ -232,7 +257,7 @@ describe("Blocksmith Forge API", () => {
   });
 
   it("validates Stellar account IDs and proxies Horizon responses", async () => {
-    const app = buildServer();
+    const app = await buildServer();
     const validId = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     const valid = await app.inject({
       method: "GET",
@@ -248,8 +273,29 @@ describe("Blocksmith Forge API", () => {
     await app.close();
   });
 
+  it("retries transient Horizon failures and does not retry not-found", async () => {
+    const app = await buildServer({ horizonRetryDelayMs: 0 });
+    const validId = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    state.accountFailures = 2;
+    const retried = await app.inject({
+      method: "GET",
+      url: `/api/v1/accounts/${validId}`,
+    });
+    expect(retried.statusCode).toBe(200);
+    expect(state.accountCalls).toBe(3);
+
+    state.accountCalls = 0;
+    const missing = await app.inject({
+      method: "GET",
+      url: `/api/v1/accounts/G${"B".repeat(55)}`,
+    });
+    expect(missing.statusCode).toBe(404);
+    expect(state.accountCalls).toBe(1);
+    await app.close();
+  });
+
   it("rejects disallowed CORS origins and supports read not-found cases", async () => {
-    const app = buildServer({ corsOrigins: ["https://app.example"] });
+    const app = await buildServer({ corsOrigins: ["https://app.example"] });
     const cors = await app.inject({
       method: "GET",
       url: "/api/pools",
@@ -263,7 +309,8 @@ describe("Blocksmith Forge API", () => {
       method: "GET",
       url: "/api/pools/missing/reserves",
     });
-    expect(cors.statusCode).toBe(500);
+    expect(cors.statusCode).toBe(200);
+    expect(cors.headers["access-control-allow-origin"]).toBeUndefined();
     expect(missingVolume.statusCode).toBe(404);
     expect(missingReserves.statusCode).toBe(404);
     await app.close();
@@ -273,7 +320,7 @@ describe("Blocksmith Forge API", () => {
     const previous = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
     delete process.env.API_MUTATION_KEY;
-    const app = buildServer();
+    const app = await buildServer({ environment: "production" });
     state.pools.set("pool-1", { pool_id: "pool-1" });
     const update = await app.inject({
       method: "POST",
@@ -293,8 +340,9 @@ describe("Blocksmith Forge API", () => {
   });
 
   it("validates token fields and Horizon network failures", async () => {
-    const app = buildServer({
+    const app = await buildServer({
       mutationKey: "test-mutation-key-that-is-at-least-32-characters",
+      horizonRetryDelayMs: 0,
     });
     state.pools.set("pool-1", {
       pool_id: "pool-1",
@@ -324,6 +372,43 @@ describe("Blocksmith Forge API", () => {
     expect(emptyTokens.statusCode).toBe(400);
     expect(unknownSwap.statusCode).toBe(400);
     expect(networkFailure.statusCode).toBe(500);
+    expect(JSON.stringify(networkFailure.json())).not.toContain("stack");
+    expect(state.accountCalls).toBe(3);
     await app.close();
+  });
+
+  it("uses the consistent JSON error envelope and paginates safely", async () => {
+    const app = await buildServer();
+    const missing = await app.inject({ method: "GET", url: "/unknown" });
+    const invalidLimit = await app.inject({
+      method: "GET",
+      url: "/api/v1/pools?limit=1000",
+    });
+    expect(missing.json().error).toMatchObject({
+      code: "NOT_FOUND",
+      message: "Route not found",
+    });
+    expect(missing.json().error.requestId).toBeDefined();
+    expect(invalidLimit.statusCode).toBe(400);
+    expect(invalidLimit.json().error.code).toBe("VALIDATION_ERROR");
+    await app.close();
+  });
+
+  it("applies rate limits and serves a generated OpenAPI document", async () => {
+    const app = await buildServer({ rateLimitMax: 1 });
+    const first = await app.inject({ method: "GET", url: "/health" });
+    const limited = await app.inject({ method: "GET", url: "/health" });
+    const docsApp = await buildServer();
+    const openapi = await docsApp.inject({
+      method: "GET",
+      url: "/openapi.json",
+    });
+    expect(first.statusCode).toBe(200);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().error.code).toBe("RATE_LIMITED");
+    expect(openapi.statusCode).toBe(200);
+    expect(openapi.json().paths["/api/v1/pools"]).toBeDefined();
+    await app.close();
+    await docsApp.close();
   });
 });

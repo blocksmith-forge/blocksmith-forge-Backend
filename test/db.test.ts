@@ -36,6 +36,11 @@ vi.mock("pg", () => {
     }
 
     async query(sql: string) {
+      if (sql.includes("COUNT(*)"))
+        return {
+          rows: [{ total_count: String(pgState.rows.length) }],
+          rowCount: 1,
+        };
       if (sql.includes("COALESCE(SUM"))
         return { rows: [{ total: pgState.total }], rowCount: 1 };
       if (sql.includes("SELECT * FROM pools"))
@@ -98,7 +103,7 @@ describe("PostgreSQL database helpers", () => {
     });
     expect(created.pool_id).toBe("pool-1");
     expect((await getPool("pool-1"))?.pool_id).toBe("pool-1");
-    expect((await getAllPools()).length).toBe(1);
+    expect((await getAllPools(50, 0)).pools.length).toBe(1);
   });
 
   it("returns null for missing pools and volume metrics", async () => {
