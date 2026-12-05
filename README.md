@@ -1,241 +1,114 @@
-# Blocksmith-forge Backend
+# Blocksmith Forge Backend
 
-**Node.js / Fastify API for Blocksmith-forge DeFi Protocol**
+[![CI](https://github.com/blocksmith-forge/blocksmith-forge-Backend/actions/workflows/ci.yml/badge.svg)](https://github.com/blocksmith-forge/blocksmith-forge-Backend/actions/workflows/ci.yml)
+![Coverage](https://img.shields.io/badge/coverage-91.5%25-brightgreen)
+![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen)
 
-Off-chain indexing and metrics API for tracking trading volume, liquidity, and pool statistics for the Blocksmith-forge DEX.
+An authenticated PostgreSQL-backed metrics API and Stellar Horizon gateway for Blocksmith Forge DeFi pool data.
 
-## Overview
+## Problem and solution
 
-This backend service provides:
+DeFi frontends need reliable pool reserves, trading volume, account data, and real-time updates without coupling presentation code directly to a chain node. This service validates and exposes that data over REST and WebSocket, stores indexable metrics in PostgreSQL, and reads public account state from Stellar Horizon.
 
-- **Pool Metrics Tracking**: Real-time monitoring of liquidity pool reserves
-- **Volume Indexing**: 24h, 7d, and total trading volume tracking
-- **Stellar Integration**: Direct integration with Stellar Horizon API
-- **RESTful API**: Clean endpoints for frontend consumption
+## Features
+
+- Pool reserve and volume metrics
+- 24-hour and 7-day rolling volume counters
+- Stellar Horizon account lookup
+- WebSocket pool/swap update events
+- API mutation authentication
+- Allowlisted pool update fields
+- Safe-integer request validation
+- Health and readiness probes
+- CORS allowlist and rate limiting
 
 ## Architecture
 
-### Tech Stack
-
-- **Runtime**: Node.js
-- **Framework**: Fastify (high-performance web framework)
-- **Language**: TypeScript
-- **Blockchain**: Stellar SDK for Horizon integration
-- **CORS**: Enabled for frontend integration
-
-### API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/api/pools` | GET | Get all pools |
-| `/api/pools/:poolId` | GET | Get specific pool metrics |
-| `/api/pools/:poolId/volume` | GET | Get volume metrics for pool |
-| `/api/volume/24h` | GET | Get total 24h volume |
-| `/api/pools/:poolId/reserves` | GET | Get pool reserves |
-| `/api/pools/:poolId/update` | POST | Update pool metrics |
-| `/api/swaps/record` | POST | Record a swap transaction |
-| `/api/accounts/:accountId` | GET | Get Stellar account info |
-
-## Project Structure
-
-```
-blocksmith-forge-Backend/
-├── package.json           # Dependencies and scripts
-├── tsconfig.json          # TypeScript configuration
-├── README.md              # This file
-└── src/
-    └── index.ts           # Main API server
+```mermaid
+flowchart LR
+    Frontend[Frontend or operator] -->|REST / WebSocket| API[Fastify API]
+    API -->|validated SQL| DB[(PostgreSQL)]
+    API -->|Horizon calls| Horizon[Stellar Horizon]
+    Horizon --> Stellar[Stellar network]
 ```
 
-## Prerequisites
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/API.md](docs/API.md).
 
-- Node.js 18.0.0 or higher
-- npm or yarn
-- TypeScript compiler
+## Quick start
 
-## Installation
+Requires Node.js 22.12+ and PostgreSQL.
 
 ```bash
-# Clone the repository
 git clone https://github.com/blocksmith-forge/blocksmith-forge-Backend.git
 cd blocksmith-forge-Backend
-
-# Install dependencies
-npm install
+cp .env.example .env
+npm ci
+npm run build
+npm start
 ```
 
-## Configuration
+Configure `DB_*`, `CORS_ORIGIN`, and `API_MUTATION_KEY` before production startup. Production startup requires `API_MUTATION_KEY` to be at least 32 characters.
 
-Environment variables (optional):
+## Usage
 
 ```bash
-# Horizon URL (defaults to testnet)
-HORIZON_URL=https://horizon-testnet.stellar.org
+# Health
+curl http://localhost:3000/health
 
-# Server configuration
-PORT=3000
-HOST=0.0.0.0
+# Pools
+curl http://localhost:3000/api/pools
+
+# 24h aggregate volume
+curl http://localhost:3000/api/volume/24h
+
+# Authenticated pool update
+curl -X POST http://localhost:3000/api/pools/pool-1/update \
+  -H "Authorization: Bearer ${API_MUTATION_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"reserveA":1000,"reserveB":2000}'
+
+# Authenticated swap recording
+curl -X POST http://localhost:3000/api/swaps/record \
+  -H "Authorization: Bearer ${API_MUTATION_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"poolId":"pool-1","amountIn":100,"amountOut":95}'
 ```
+
+## Testnet and deployed addresses
+
+The service supports a configurable Stellar testnet Horizon URL and does not currently own or deploy smart contracts.
+
+- Horizon testnet URL: configurable through `HORIZON_URL`; default is `https://horizon-testnet.stellar.org`
+- Deployed backend address: **TODO**
+- Deployed contract addresses: **TODO**
+- Demo URL: **TODO**
 
 ## Development
 
 ```bash
-# Run in development mode with hot reload
 npm run dev
-
-# Build TypeScript
-npm run build
-
-# Run production build
-npm start
-```
-
-## API Usage Examples
-
-### Get All Pools
-
-```bash
-curl http://localhost:3000/api/pools
-```
-
-Response:
-```json
-{
-  "pools": [
-    {
-      "poolId": "GAMMPOOL123456789",
-      "tokenA": "XLM",
-      "tokenB": "USDC",
-      "reserveA": 1000000,
-      "reserveB": 500000,
-      "totalLiquidity": 1500000,
-      "lpTokenSupply": 707106,
-      "lastUpdated": "2024-01-15T10:30:00.000Z"
-    }
-  ],
-  "count": 1
-}
-```
-
-### Get Pool Reserves
-
-```bash
-curl http://localhost:3000/api/pools/GAMMPOOL123456789/reserves
-```
-
-Response:
-```json
-{
-  "reserveA": 1000000,
-  "reserveB": 500000,
-  "lastUpdated": "2024-01-15T10:30:00.000Z"
-}
-```
-
-### Get 24h Volume
-
-```bash
-curl http://localhost:3000/api/volume/24h
-```
-
-Response:
-```json
-{
-  "totalVolume24h": 250000,
-  "timestamp": "2024-01-15T10:30:00.000Z"
-}
-```
-
-### Record a Swap
-
-```bash
-curl -X POST http://localhost:3000/api/swaps/record \
-  -H "Content-Type: application/json" \
-  -d '{
-    "poolId": "GAMMPOOL123456789",
-    "amountIn": 100000,
-    "amountOut": 95000
-  }'
-```
-
-### Get Stellar Account
-
-```bash
-curl http://localhost:3000/api/accounts/GA5XED7QNBJHQB2PRZ7Z3HUIWZHX3G6EXH2AECH3Y2F7XXZALX5JF4RI
-```
-
-## Data Models
-
-### PoolMetrics
-
-```typescript
-interface PoolMetrics {
-  poolId: string;
-  tokenA: string;
-  tokenB: string;
-  reserveA: number;
-  reserveB: number;
-  totalLiquidity: number;
-  lpTokenSupply: number;
-  lastUpdated: Date;
-}
-```
-
-### VolumeMetrics
-
-```typescript
-interface VolumeMetrics {
-  poolId: string;
-  volume24h: number;
-  volume7d: number;
-  totalVolume: number;
-  lastUpdated: Date;
-}
-```
-
-## Production Considerations
-
-### Database Integration
-
-Currently uses in-memory storage. For production, integrate with:
-
-- **PostgreSQL** with Prisma ORM
-- **Redis** for caching
-- **TimescaleDB** for time-series metrics
-
-### Event Indexing
-
-Implement blockchain event listeners:
-
-- Use Stellar Horizon subscriptions
-- Index transaction events in real-time
-- Update metrics on each swap/liquidity event
-
-### Security
-
-- Add API authentication (JWT tokens)
-- Rate limiting per IP
-- Input validation with Zod
-- HTTPS only in production
-
-## Testing
-
-```bash
-# Run tests
 npm test
+npm run test:coverage
+npm run lint
+npm run format
+make deploy
 ```
+
+The coverage report is generated with Vitest/V8. The latest local run measured **91.5% line coverage** and **75.96% branch coverage**. Coverage thresholds are configured in `vitest.config.ts`.
+
+## Roadmap
+
+- Add PostgreSQL migrations instead of startup-only schema creation
+- Add signed/indexed chain event ingestion
+- Add pagination and cursor-based pool queries
+- Add persistent API metrics and tracing
+- Add deployment manifests and production secrets guidance
+- Document deployed backend/contracts when addresses are supplied
+
+## Security
+
+Do not expose mutation endpoints without a strong `API_MUTATION_KEY`. Database credentials and Horizon URLs must be supplied explicitly in production. See [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT License - see LICENSE file for details
-
-## Contributing
-
-Contributions are welcome! Please read our contributing guidelines before submitting PRs.
-
-## Contact
-
-- **Organization**: blocksmith-forge
-- **Developer**: Aesdecodes
-- **GitHub**: https://github.com/blocksmith-forge
+MIT. See [LICENSE](LICENSE).
