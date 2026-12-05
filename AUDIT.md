@@ -1,202 +1,75 @@
-# Production Readiness Audit
+# Internal Review: Backend Readiness
 
-## Scope and methodology
+## Scope
 
-This is an audit of the repository as it existed at the start of the review. It covers the complete source inventory: `src/index.ts`, `src/db.ts`, configuration, dependencies, build scripts, and existing documentation. No smart-contract source or test suite was present.
+This internal review describes the repository state at the start of the `review-readiness` work. The repository is a TypeScript/Fastify API with PostgreSQL storage and Stellar Horizon account lookup. It contains no Soroban/Rust contract sources, contract ABI, ledger event indexer, deployment manifest, OpenAPI specification, Docker configuration, or integration test against a real PostgreSQL service.
 
-## Executive summary
-
-Blocksmith Forge Backend is an off-chain Node.js/TypeScript metrics API for the Blocksmith Forge DeFi ecosystem. It uses Fastify, PostgreSQL, and the Stellar SDK/Horizon. The repository is **not currently production-ready**: the baseline TypeScript build fails, there are no tests, database updates allow arbitrary SQL identifiers, mutation endpoints are unauthenticated, CORS is open, numeric values can overflow or lose precision, startup is coupled to process exit, and dependencies contain reported vulnerabilities.
-
-## Project stack
-
-- Runtime: Node.js
-- Language: TypeScript 5.5 with strict compiler settings
-- HTTP/WebSocket: Fastify 5, `@fastify/cors`, `@fastify/websocket`
-- Database: PostgreSQL through `pg`
-- Blockchain data: Stellar SDK 13/Horizon
-- Test framework: Jest 29 (configured in `package.json`, but no tests exist)
-- Build: `tsc`
-- Package manager: npm
-- Container/deployment automation: none
-- Smart contracts: none present
+The review is based on the complete tracked source, tests, configuration, CI, and documentation. It is not an independent security audit or an audit of on-chain contracts.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Client[HTTP / WebSocket client] --> API[Fastify API]
+    Client[HTTP / WebSocket client] --> API[Fastify process]
     API --> DB[(PostgreSQL)]
     API --> Horizon[Stellar Horizon]
     Horizon --> Stellar[Stellar network]
 ```
 
-The application is a single-process server in `src/index.ts` backed by module-level PostgreSQL pool helpers in `src/db.ts`. It exposes read endpoints for pool/volume/account data, an unauthenticated pool-update endpoint, and an unauthenticated swap-recording endpoint. WebSocket clients receive in-process broadcast events.
+- `src/start.ts` parses environment values and starts the listener.
+- `src/index.ts` builds the Fastify application and registers REST/WebSocket routes.
+- `src/db.ts` initializes PostgreSQL tables and implements pool/volume queries.
+- Mutations are currently made through authenticated API requests; no event watcher feeds the database from contract events.
+- Tests use mocked PostgreSQL and Horizon dependencies; no live integration database is configured in CI.
 
 ## Findings ranked by severity
 
-### Critical
-
-1. **Baseline build is broken**
-   - `npm run build` fails because `Fastify` namespace typing is unresolved, route callback parameters are implicit `any`, and Horizon account methods/properties are used incorrectly.
-   - Risk: source cannot produce a deployable build.
-
-2. **Mutation endpoints have no authentication or authorization**
-   - `POST /api/pools/:poolId/update` and `POST /api/swaps/record` accept arbitrary writes.
-   - An unauthenticated caller can corrupt pool metrics or volume totals.
-   - Access control and signing/identity requirements are unspecified.
-
-3. **Arbitrary object keys become SQL identifiers**
-   - `updatePool()` concatenates every key from the request body directly into `SET ...`.
-   - This enables SQL injection, schema tampering attempts, type confusion, and unintended column updates.
-
-4. **No smart-contract verification surface**
-   - The repository contains no smart contracts, contract build configuration, deployed-address record, or contract integration tests.
-   - Reviewers cannot verify on-chain behavior from this repository.
-
 ### High
 
-5. **Unsafe number handling**
-   - API amounts and reserves use JavaScript `number`, while PostgreSQL stores `BIGINT`.
-   - Values above `2^53 - 1` lose precision.
-   - Negative swaps, swaps of `NaN`/Infinity, overflow, and non-finite values are not validated.
-
-6. **Insecure CORS**
-   - CORS is configured with `origin: '*'`, allowing any origin to call the API.
-   - Risk is especially severe while mutation endpoints remain unauthenticated.
-
-7. **Database credentials have insecure defaults**
-   - `DB_PASSWORD` defaults to `postgres` and database configuration has no startup validation.
-   - Production misconfiguration can silently target localhost or weak credentials.
-
-8. **No trust boundary for Horizon account data**
-   - Account lookup is accepted as an arbitrary path parameter and passed to Horizon.
-   - Errors other than not-found are collapsed to 404, hiding network/configuration failures.
-
-9. **No lifecycle or graceful shutdown**
-   - The server is started unconditionally on import.
-   - There is no Fastify close hook or PostgreSQL pool shutdown behavior.
-   - Importing the module for tests or embedding it is not safe.
-
-10. **No atomic 24-hour/7-day rolling windows**
-
-- `volume_24h` and `volume_7d` are never expired or recalculated.
-- The fields become all-time totals and remain misleading permanently.
+1. **The service is not an on-chain indexer.** `POST /api/swaps/record` trusts caller-supplied values and does not verify transaction hashes, contract events, ledger sequence, or finality. Pool updates are similarly caller supplied. This is a material provenance and integrity limitation for a DeFi metrics service.
+2. **No ledger cursor, event idempotency, or missed-ledger recovery exists.** The current data model cannot resume a Soroban event stream or detect/reconcile reorgs. Correct event ingestion requires the actual contract event ABI and chain RPC contract; neither is included in this repository.
+3. **Input validation is handwritten and partial.** Two mutation bodies have manual checks, but there are no declarative route schemas for all params/query/body values, and no schema validation for list pagination because pagination does not exist.
+4. **No pagination for pool listing.** `getAllPools()` executes an unbounded query, which can consume increasing database and API memory as data grows.
+5. **Error response formats are inconsistent.** Not-found and unauthorized responses differ from Fastify validation/CORS/internal errors. CORS denial currently returns an internal-server-error response.
+6. **Application-level response headers are incomplete.** CORS is allowlisted and rate limiting is installed, but security headers (for example CSP/frame/referrer policy) are not configured.
+7. **RPC requests have no retry/backoff policy.** Horizon errors are converted to 404 only for one response shape; transient upstream errors immediately fail and may be difficult to distinguish from permanent errors.
+8. **Database setup is not migration-based.** `CREATE TABLE IF NOT EXISTS` does not evolve existing tables to newer constraints/columns and is executed at runtime with the application database role.
 
 ### Medium
 
-11. **No input schemas**
-
-- Fastify routes have no request JSON schemas or bounds.
-- Malformed bodies and pool/account IDs can cause runtime or database errors.
-
-12. **Pool updates do not verify pool existence**
-
-- `updatePool()` returns `undefined`; the route broadcasts and returns it instead of a 404.
-
-13. **Swap recording ignores `amountOut`**
-
-- The public route declares `amountOut` but records only `amountIn`.
-- Business intent is inconsistent and potentially misleading.
-
-14. **Swap endpoint does not verify pool existence**
-
-- A swap can create volume metrics for a pool that has no pool row.
-
-15. **Database records may be inconsistent**
-
-- Pool and volume updates are independent operations.
-- There are no migrations, constraints for non-negative values, foreign keys, or append-only swap records.
-
-16. **No rate limiting or abuse protection**
-
-- Public read/write and WebSocket endpoints have no throttling or connection controls.
-
-17. **No error-response contract or observability**
-
-- Many runtime failures become generic Fastify responses.
-- Logs contain basic console output and startup logs instead of structured, correlation-aware logging.
-
-18. **WebSocket implementation is incomplete**
-
-- Incoming messages are parsed but discarded.
-- `fastify.websocketServer.clients` is cast heavily and has no room or heartbeat handling.
-- Broadcast client payload validation and backpressure are absent.
-
-19. **Dependency and lockfile hygiene**
-
-- `package-lock.json` and build output exist locally, but `package-lock.json` is ignored.
-- Dependencies use caret ranges and only broad TypeScript/Node version expectations.
-- Baseline `npm install` reported 20 vulnerabilities (18 moderate, 2 high).
-
-20. **Secret/configuration leaks**
-
-- `.env.example` contains credential-shaped values.
-- No validation prevents `DB_PASSWORD=postgres` in production.
-- `HORIZON_URL` is not validated.
+9. **Configuration validation happens after the database module reads environment variables.** The database pool is constructed at module load with raw values, before `start.ts` parses and validates the whole environment.
+10. **Startup errors use `console.error(error)`.** This bypasses structured logging and can print stack details to process logs.
+11. **Horizon account validation checks only the public-key shape.** It does not validate the Stellar StrKey checksum before making the upstream request.
+12. **No timeout/retry observability for upstream requests.** There are no metrics, tracing, or explicit resilience controls for Horizon latency/outage.
+13. **WebSocket support is process-local.** Broadcasts are not durable and do not propagate between replicas; the API does not replay missed updates.
+14. **Existing tests are mocks, not database integration tests.** SQL behavior, constraints, transaction rollback, and compatibility with an existing PostgreSQL schema are unverified.
+15. **No load-test script or measured load results exist.**
+16. **No OpenAPI schema is generated or committed.** API request/response definitions are documented only in prose.
+17. **No shared typed contract client exists.** There is no Soroban contract repository, contract ABI, or client package available in this checkout, so a client cannot safely be generated here.
+18. **Numeric amounts use JavaScript `number`.** Input checks constrain values to safe integers, but the service cannot represent larger protocol-sized integer values.
+19. **The shared-key authentication model is coarse.** A single API mutation key does not identify individual operators or provide roles, rotation metadata, or audit attribution.
+20. **Readiness covers PostgreSQL only.** It does not represent Horizon availability or whether any indexer is caught up.
 
 ### Low
 
-21. **Incomplete database API exports**
+21. **Route paths are not versioned.** Existing endpoints are under `/api/...` without a `/v1` namespace.
+22. **Deployment and local development instructions are incomplete.** No Dockerfile, Compose stack, or one-command local environment is present.
+23. **README lacks a complete endpoint table and known-limitations section.** It includes a coverage badge derived from an earlier local run, not a CI-published coverage result.
+24. **Responsible disclosure contact is not explicit.** The current policy points to an organization profile rather than a named security address.
 
-- `createPool`, `createVolumeMetrics`, `closePool`, and `getPool` are exported but not fully exercised or documented.
-- `createPool` does not validate required fields.
+## Existing validation baseline
 
-22. **Naming and implementation inconsistency**
+Commands executed before changes on `review-readiness`:
 
-- Database rows use snake_case; API contracts use camelCase inconsistently.
-- Several unused imports/functions exist.
-- Many public functions and types lack documentation.
+- `npm run build`: passed.
+- `npm test`: passed, 19 tests.
+- `npm run audit`: passed with no reported vulnerabilities.
 
-23. **README contradictions and stale claims**
+These are local results for this checkout, not a claim about a remote CI run or a real PostgreSQL deployment.
 
-- It claims in-memory storage despite PostgreSQL implementation.
-- It says Prisma/Redis/TimescaleDB integration is future work without a clear architecture decision.
-- It omits database setup and environment requirements.
-- It does not state a coverage metric or CI status.
+## Required follow-up
 
-## Missing tests
-
-No test files exist. Required test coverage is missing for:
-
-- Every REST endpoint, including status codes and JSON shape
-- Pool CRUD and volume metric behavior
-- Invalid and missing request bodies
-- SQL identifier allowlisting
-- Negative, fractional, zero, overflow, and non-finite amounts
-- Missing and malformed pool IDs
-- Horizon account success/not-found/network failure
-- WebSocket connection and broadcast behavior
-- Database initialization and shutdown
-- Authentication/authorization, once an identity model is defined
-- Full pool/create/swap/read integration flow
-- Concurrent swap recording and volume totals
-- PostgreSQL transaction behavior
-- Health/readiness behavior
-
-## Missing documentation
-
-No `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `CODE_OF_CONDUCT.md`, issue templates, PR templates, contract/API reference, or CI documentation exists in the repository. The existing README is useful as a start but does not define production configuration, security boundaries, data sources, or operational behavior.
-
-## Infrastructure gaps
-
-- No GitHub Actions CI
-- No deployment script or Makefile
-- No dependency audit automation
-- No test coverage reporting
-- No container or process supervisor configuration
-- No database migration system
-- No seed/startup integration script
-- No pinned Node or npm toolchain
-- No deployed testnet address can be documented because no contract/address source was provided
-- No release process or versioning policy
-
-## Baseline observations
-
-The baseline commands at audit time reported:
-
-- `npm run build`: fails
-- `npm test -- --runInBand`: fails because Jest discovers no tests
-- `npm install` baseline: 20 vulnerabilities reported (18 moderate, 2 high)
-
-These are observations, not permanent quality claims. The implementation work should update or supersede these results with repeatable verification.
+- Obtain the contract repository, event ABI, target Soroban RPC endpoint, deployment configuration, and finality/reorg requirements before implementing an event indexer or generated contract client.
+- Decide schema migration strategy for existing deployments.
+- Provide production backend URL, contract IDs, and responsible disclosure contact before release.
+- Run real PostgreSQL integration and load tests in the target deployment environment before making performance or reliability claims.
