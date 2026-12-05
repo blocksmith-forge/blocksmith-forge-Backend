@@ -3,7 +3,6 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
 yarn.lock
 
 # Build output
@@ -38,3 +37,7 @@ coverage/
 # Misc
 .cache/
 .temp/
+
+# Coverage and reports
+coverage/
+reports/

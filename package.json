@@ -3,11 +3,20 @@
   "version": "1.0.0",
   "description": "Off-chain indexing API for Blocksmith-forge DeFi protocol",
   "main": "dist/index.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "build": "tsc",
-    "start": "node dist/index.js",
-    "dev": "ts-node src/index.ts",
-    "test": "jest"
+    "start": "node dist/start.js",
+    "dev": "tsx watch src/start.ts",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint src test scripts --max-warnings=0",
+    "format": "prettier --write \"**/*.{ts,json,jsonc,md,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,json,jsonc,md,yml,yaml}\"",
+    "audit": "npm audit --audit-level=high",
+    "deploy:testnet": "tsx scripts/deploy.ts"
   },
   "keywords": [
     "stellar",
@@ -23,19 +32,26 @@
     "url": "https://github.com/blocksmith-forge/blocksmith-forge-Backend"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^13.0.0",
-    "fastify": "^5.0.0",
-    "@fastify/cors": "^9.0.0",
-    "@fastify/websocket": "^10.0.0",
-    "pg": "^8.12.0",
-    "dotenv": "^16.4.0"
+    "@fastify/cors": "11.1.0",
+    "@fastify/rate-limit": "10.3.0",
+    "@fastify/websocket": "11.2.0",
+    "@stellar/stellar-sdk": "17.5.0",
+    "dotenv": "17.2.3",
+    "fastify": "5.12.8",
+    "pg": "8.16.3",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "@types/pg": "^8.11.0",
-    "typescript": "^5.5.0",
-    "ts-node": "^10.9.0",
-    "jest": "^29.7.0",
-    "@types/jest": "^29.5.0"
+    "@types/node": "24.10.1",
+    "@types/pg": "8.15.6",
+    "@types/ws": "8.18.1",
+    "@typescript-eslint/eslint-plugin": "8.74.0",
+    "@typescript-eslint/parser": "8.74.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "9.39.1",
+    "prettier": "3.7.3",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }
