@@ -1,0 +1,12 @@
+"documentation":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "*.md"
+          - "docs/**"
+          - "openapi/**"
+"enhancement":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/**"
+          - "scripts/**"
+          - "test/**"

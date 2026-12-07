@@ -1,0 +1,9 @@
+{
+  "release-type": "node",
+  "packages": {
+    ".": {
+      "package-name": "blocksmith-forge-backend",
+      "release-as": "0.1.0"
+    }
+  }
+}
