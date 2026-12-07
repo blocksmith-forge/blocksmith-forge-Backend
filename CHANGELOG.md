@@ -2,7 +2,7 @@
 
 Notable project changes are recorded here. Dates are left as TODO until releases are made.
 
-## [0.1.0] - 2026-12-07
+## [0.1.0] - 2026-12-07 (prepared locally; not published)
 
 ### Added
 
