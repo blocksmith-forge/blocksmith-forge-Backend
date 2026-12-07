@@ -37,7 +37,7 @@
     "url": "https://github.com/blocksmith-forge/blocksmith-forge-Backend"
   },
   "dependencies": {
-    "@fastify/cors": "11.1.0",
+    "@fastify/cors": "11.4.3",
     "@fastify/helmet": "13.2.1",
     "@fastify/rate-limit": "10.3.0",
     "@fastify/swagger": "9.9.5",
