@@ -1,7 +1,7 @@
 {
   "name": "blocksmith-forge-backend",
-  "version": "1.0.0",
-  "description": "Off-chain indexing API for Blocksmith-forge DeFi protocol",
+  "version": "0.1.0",
+  "description": "TypeScript API for AMM metrics and public Stellar account data",
   "main": "dist/index.js",
   "engines": {
     "node": ">=22.13.0"
@@ -19,7 +19,9 @@
     "audit": "npm audit --audit-level=high",
     "deploy:testnet": "tsx scripts/deploy.ts",
     "openapi:generate": "tsx scripts/generate-openapi.ts",
-    "test:integration": "vitest run test/db.integration.test.ts"
+    "test:integration": "vitest run test/db.integration.test.ts",
+    "demo:seed": "node scripts/seed-demo.js",
+    "demo:smoke": "node scripts/smoke-test.js"
   },
   "keywords": [
     "stellar",

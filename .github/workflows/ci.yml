@@ -4,6 +4,8 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  schedule:
+    - cron: "41 4 * * *"
 
 permissions:
   contents: read
@@ -50,3 +52,31 @@ jobs:
       - run: npm run audit
       - run: npm run openapi:generate
       - run: git diff --exit-code -- openapi/openapi.json
+      - name: Smoke test every endpoint
+        env:
+          NODE_ENV: test
+          HOST: 127.0.0.1
+          PORT: 3000
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: blocksmith_forge_test
+          DB_USER: postgres
+          DB_PASSWORD: postgres
+          API_MUTATION_KEY: test-only-api-mutation-key-that-is-at-least-32-characters
+          CORS_ORIGIN: http://localhost:3000
+        run: |
+          node dist/start.js > /tmp/backend-api.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/ready >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              cat /tmp/backend-api.log
+              exit 1
+            fi
+            sleep 2
+          done
+          npm run demo:seed
+          npm run demo:smoke
