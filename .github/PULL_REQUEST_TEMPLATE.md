@@ -7,6 +7,8 @@
 - [ ] `npm run test:coverage`
 - [ ] `npm run lint`
 - [ ] `npm run format:check`
+- [ ] `npm run demo:smoke` (when API behavior changes)
+- [ ] OpenAPI and documentation are updated when routes or behavior change
 
 ## Security checklist
 

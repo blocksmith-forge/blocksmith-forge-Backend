@@ -20,14 +20,16 @@
 - [x] Added OpenAPI generation, committed JSON spec, and CI drift check.
 - [x] Added Dockerfile, Compose local stack, and Docker build ignore rules.
 - [x] Added a k6 scenario and load-test notes without claiming measurements.
-- [x] Added CI typecheck, lint, test, integration, build, format, dependency audit, and OpenAPI checks.
+- [x] Added a one-command Compose demo, repeat-safe database seeding, and a live smoke test for every HTTP endpoint and WebSocket.
+- [x] Added CI typecheck, lint, test, integration, build, format, dependency audit, OpenAPI drift, and live smoke checks.
+- [x] Added nightly scheduled CI, CodeQL, weekly npm/Actions Dependabot, release-please, stale handling, PR labeling, and CODEOWNERS.
 
 ### Documentation
 
 - [x] Replaced the previous starting-state report with a current internal review in `AUDIT.md`.
-- [x] Updated README with architecture, route table, quick start, known limitations, and TODO deployment URL.
+- [x] Updated README with CI/license/release badges, architecture, four-command quick start, route table, known limitations, and TODO deployment URL.
 - [x] Added Security threat model table and explicit responsible disclosure TODO.
-- [x] Added branch-protection recommendations and updated changelog/architecture/API reference.
+- [x] Added branch-protection recommendations, release changelog, roadmap, Pages docs/API reference, support/funding guidance, and ten issue drafts with board plan.
 - [x] Added repository topic suggestions: `soroban`, `stellar`, `amm`, `defi`, `rust`.
 
 ## Verification
@@ -37,12 +39,12 @@
 - `npm run typecheck`: passed
 - `npm run build`: passed
 - `npm test`: 22 passed; 1 PostgreSQL integration test skipped by default
-- `npm run test:integration`: 1 passed against PostgreSQL 17.5
-- `npm run test:coverage`: 88.84% statements, 76.66% branches, 86.27% functions, 90.21% lines (local unit-test run)
+- `npm run test:integration`: 1 passed against the local PostgreSQL 17.5 Compose service
+- `npm run test:coverage`: passed; 88.84% statements, 76.66% branches, 86.27% functions, 90.21% lines
 - `npm run audit`: passed; 0 vulnerabilities reported
-- `npm run openapi:generate` plus generated-file diff: generation passed; no spec drift
-- Docker Compose configuration, API image build, container startup, `/health`, `/ready`, and `/openapi.json`: passed using local placeholder configuration
-- Secret scan: no Stellar seed/private-key patterns in tracked working-tree files or Git history; no tracked `.env` file other than `.env.example`
+- `npm run openapi:generate` plus generated-file diff: passed; no spec drift
+- Docker Compose configuration and `make demo`: passed; API image built, database seeded, and 20 HTTP/WebSocket checks passed, including expected Horizon 404s
+- Secret scan: no Stellar seed or recognizable provider-token/private-key pattern in the backend working tree or reachable Git history; no real `.env` file is tracked. `.env.example` and the CI smoke step contain explicitly local/test-only mutation keys.
 - Load test: **not measured**
 
 ## Not implemented / needs external input
@@ -60,5 +62,20 @@
 
 ## Repository settings
 
-- Suggested GitHub topics: `soroban`, `stellar`, `amm`, `defi`, `rust`.
+- Suggested GitHub topics: `stellar`, `defi`, `amm`, `backend`, `api`, `typescript`, `postgresql`.
 - Protect the default branch by requiring passing CI and at least one review.
+- Add the `security` and `docs` labels before posting drafts; currently only GitHub's default labels are present.
+- Enable GitHub Pages and confirm the published documentation URL.
+- Publish drafted issues and create the project board according to `issues/PROJECT_BOARD.md`.
+- Set the repository description/topics and verify the maintainer contact/funding details.
+- Push `activity-readiness`, merge after review, and confirm the new CI/CodeQL runs before publishing `v0.1.0`.
+
+## Maintainer actions
+
+- [ ] Deploy the backend and Soroban contract to the intended network; verify the deployer and transaction independently.
+- [ ] Replace deployment/service address TODOs only with verified values.
+- [ ] Record the product demo and capture README screenshots/GIF; the API smoke test is not a recorded product demo.
+- [ ] Post the issue drafts and populate the planned project board.
+- [ ] Enable required-review/status-check branch protection and required Pages/Actions repository settings.
+- [ ] Set and verify repository description/topics and add the requested `security` and `docs` labels.
+- [ ] Publish the prepared `v0.1.0` release after merge and passing remote CI.

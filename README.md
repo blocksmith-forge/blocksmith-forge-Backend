@@ -1,6 +1,7 @@
 # Blocksmith Forge Backend
 
 [![CI](https://github.com/blocksmith-forge/blocksmith-forge-Backend/actions/workflows/ci.yml/badge.svg)](https://github.com/blocksmith-forge/blocksmith-forge-Backend/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/blocksmith-forge/blocksmith-forge-Backend?include_prereleases)](https://github.com/blocksmith-forge/blocksmith-forge-Backend/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 TypeScript API service for Blocksmith Forge pool metrics and public Stellar account data.
@@ -23,17 +24,19 @@ flowchart LR
 
 ## Quick start
 
-Requires Docker and Docker Compose.
+Requires Docker Compose v2 and `make`. The checked-in `.env.example` uses
+development-only local credentials; never use them outside a local demo.
 
 ```bash
 git clone https://github.com/blocksmith-forge/blocksmith-forge-Backend.git
 cd blocksmith-forge-Backend
 cp .env.example .env
-# Replace the placeholder DB_PASSWORD and API_MUTATION_KEY values in .env.
-docker compose up --build
+make demo
 ```
 
-The API listens on `http://localhost:3000`. To stop it, use `Ctrl+C` and run `docker compose down`.
+The demo builds and starts PostgreSQL/API, seeds a repeat-safe example pool, and
+smoke-tests every HTTP route and the WebSocket welcome event. The API listens on
+`http://localhost:3000`. Run `make demo-down` to stop it without deleting data.
 
 ## API endpoints
 
@@ -104,12 +107,21 @@ The PostgreSQL integration test requires `DB_INTEGRATION_TEST=true` and a dispos
 
 | Milestone              | Deliverable                                                                 | Status                                               |
 | ---------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Input/API hardening    | Validated inputs, paginated pools, standard errors, OpenAPI                 | Implemented in this branch; CI verification pending  |
+| Input/API hardening    | Validated inputs, paginated pools, standard errors, OpenAPI                 | Implemented; local checks pass, remote CI pending    |
 | Chain ingestion        | Contract event decoder, durable cursor, idempotency, missed-ledger recovery | Blocked on contract ABI and Soroban RPC requirements |
 | Database operations    | Versioned migrations and deployment rollback procedure                      | Planned                                              |
 | Operational confidence | Production-like load test and recorded environment/results                  | Planned; no measurements yet                         |
 | Contract client        | Generated typed client shared with the contracts repository                 | Blocked on repository/ABI access                     |
 
+## Related repositories
+
+- [Soroban AMM contracts](https://github.com/blocksmith-forge/blocksmith-forge-contracts)
+- [Frontend](https://github.com/blocksmith-forge/blocksmith-forge-Frontend)
+
 ## License and contributing
 
 MIT licensed; see [LICENSE](LICENSE). Contributions are described in [CONTRIBUTING.md](CONTRIBUTING.md), and security reporting guidance is in [SECURITY.md](SECURITY.md).
+The [API reference](docs/API.md) and [OpenAPI specification](openapi/openapi.json)
+are also available through the documentation site after GitHub Pages is enabled
+(expected URL: `https://blocksmith-forge.github.io/blocksmith-forge-Backend/`).
+For support and funding status, see [SUPPORT.md](SUPPORT.md).

@@ -1,6 +1,6 @@
 # API Reference
 
-The versioned API base path is `/api/v1`. Existing `/api` endpoints remain as compatibility aliases. The generated document is [`openapi/openapi.json`](../openapi/openapi.json), served at `/openapi.json`.
+The versioned API base path is `/api/v1`. Existing `/api` endpoints remain as compatibility aliases. The generated [OpenAPI 3 document](https://github.com/blocksmith-forge/blocksmith-forge-Backend/blob/main/openapi/openapi.json) is also served by the running API at `/openapi.json`.
 
 ## Health
 

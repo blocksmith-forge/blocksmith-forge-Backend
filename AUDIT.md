@@ -1,75 +1,128 @@
 # Internal Review: Backend Readiness
 
-## Scope
+## Scope and limitations
 
-This internal review describes the repository state at the start of the `review-readiness` work. The repository is a TypeScript/Fastify API with PostgreSQL storage and Stellar Horizon account lookup. It contains no Soroban/Rust contract sources, contract ABI, ledger event indexer, deployment manifest, OpenAPI specification, Docker configuration, or integration test against a real PostgreSQL service.
+This is a repository-level engineering review, not an independent security audit,
+penetration test, or review of Soroban contract code. It describes the backend
+working tree on 2026-12-07. Findings below are current limitations, not a claim
+that the service is production-ready.
 
-The review is based on the complete tracked source, tests, configuration, CI, and documentation. It is not an independent security audit or an audit of on-chain contracts.
+The backend is a TypeScript/Fastify API with PostgreSQL storage and public
+Stellar Horizon account lookup. The contract repository is separate; verified
+contract-event ingestion and an ABI-generated client are not implemented here.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Client[HTTP / WebSocket client] --> API[Fastify process]
-    API --> DB[(PostgreSQL)]
-    API --> Horizon[Stellar Horizon]
+    Client[Frontend / operator] -->|REST, WebSocket| API[Fastify API]
+    API -->|bounded parameterized queries| DB[(PostgreSQL)]
+    API -->|validated account lookup + retry| Horizon[Stellar Horizon]
     Horizon --> Stellar[Stellar network]
 ```
 
-- `src/start.ts` parses environment values and starts the listener.
-- `src/index.ts` builds the Fastify application and registers REST/WebSocket routes.
-- `src/db.ts` initializes PostgreSQL tables and implements pool/volume queries.
-- Mutations are currently made through authenticated API requests; no event watcher feeds the database from contract events.
-- Tests use mocked PostgreSQL and Horizon dependencies; no live integration database is configured in CI.
+- `src/start.ts` validates runtime configuration, initializes PostgreSQL, and
+  starts the HTTP listener.
+- `src/index.ts` registers health, readiness, versioned REST, compatibility
+  alias, OpenAPI, and WebSocket routes.
+- `src/db.ts` implements parameterized pool/volume queries and bounded pool
+  pagination.
+- `scripts/seed-demo.js` seeds a local demo pool; `scripts/smoke-test.js` checks
+  every registered HTTP endpoint and the WebSocket welcome event.
+- CI includes a PostgreSQL service, API smoke test, dependency audit, and
+  OpenAPI drift check.
 
-## Findings ranked by severity
+## Current findings
 
 ### High
 
-1. **The service is not an on-chain indexer.** `POST /api/swaps/record` trusts caller-supplied values and does not verify transaction hashes, contract events, ledger sequence, or finality. Pool updates are similarly caller supplied. This is a material provenance and integrity limitation for a DeFi metrics service.
-2. **No ledger cursor, event idempotency, or missed-ledger recovery exists.** The current data model cannot resume a Soroban event stream or detect/reconcile reorgs. Correct event ingestion requires the actual contract event ABI and chain RPC contract; neither is included in this repository.
-3. **Input validation is handwritten and partial.** Two mutation bodies have manual checks, but there are no declarative route schemas for all params/query/body values, and no schema validation for list pagination because pagination does not exist.
-4. **No pagination for pool listing.** `getAllPools()` executes an unbounded query, which can consume increasing database and API memory as data grows.
-5. **Error response formats are inconsistent.** Not-found and unauthorized responses differ from Fastify validation/CORS/internal errors. CORS denial currently returns an internal-server-error response.
-6. **Application-level response headers are incomplete.** CORS is allowlisted and rate limiting is installed, but security headers (for example CSP/frame/referrer policy) are not configured.
-7. **RPC requests have no retry/backoff policy.** Horizon errors are converted to 404 only for one response shape; transient upstream errors immediately fail and may be difficult to distinguish from permanent errors.
-8. **Database setup is not migration-based.** `CREATE TABLE IF NOT EXISTS` does not evolve existing tables to newer constraints/columns and is executed at runtime with the application database role.
+1. **Metric provenance is not on-chain verified.** Authenticated
+   `POST /api/v1/swaps/record` and pool-update calls accept caller-submitted
+   values. They do not verify transactions or contract events and must not be
+   presented as authoritative chain-derived metrics.
+2. **There is no event ingestion/recovery pipeline.** Durable ledger cursors,
+   event idempotency, missed-ledger replay, and reorg correction are not
+   implemented. They depend on an agreed Soroban ABI, RPC source, and finality
+   policy.
+3. **Database schema changes are not versioned.** Runtime
+   `CREATE TABLE IF NOT EXISTS` initializes missing tables but does not migrate
+   existing schemas or provide rollback.
 
 ### Medium
 
-9. **Configuration validation happens after the database module reads environment variables.** The database pool is constructed at module load with raw values, before `start.ts` parses and validates the whole environment.
-10. **Startup errors use `console.error(error)`.** This bypasses structured logging and can print stack details to process logs.
-11. **Horizon account validation checks only the public-key shape.** It does not validate the Stellar StrKey checksum before making the upstream request.
-12. **No timeout/retry observability for upstream requests.** There are no metrics, tracing, or explicit resilience controls for Horizon latency/outage.
-13. **WebSocket support is process-local.** Broadcasts are not durable and do not propagate between replicas; the API does not replay missed updates.
-14. **Existing tests are mocks, not database integration tests.** SQL behavior, constraints, transaction rollback, and compatibility with an existing PostgreSQL schema are unverified.
-15. **No load-test script or measured load results exist.**
-16. **No OpenAPI schema is generated or committed.** API request/response definitions are documented only in prose.
-17. **No shared typed contract client exists.** There is no Soroban contract repository, contract ABI, or client package available in this checkout, so a client cannot safely be generated here.
-18. **Numeric amounts use JavaScript `number`.** Input checks constrain values to safe integers, but the service cannot represent larger protocol-sized integer values.
-19. **The shared-key authentication model is coarse.** A single API mutation key does not identify individual operators or provide roles, rotation metadata, or audit attribution.
-20. **Readiness covers PostgreSQL only.** It does not represent Horizon availability or whether any indexer is caught up.
+4. **Horizon has bounded retries but no explicit application deadline or
+   operational metrics.** Upstream latency and outage behavior need additional
+   controls before production deployment.
+5. **WebSocket delivery is process-local.** Events are not durable, replayable,
+   or shared across replicas.
+6. **Numeric API values are limited to JavaScript safe integers.** Larger
+   protocol-sized values need a deliberate string/bigint contract.
+7. **Mutation authorization uses one shared bearer key.** It does not provide
+   operator identity, roles, or per-action attribution.
+8. **Readiness covers PostgreSQL only.** It does not express Horizon health or
+   indexer progress; no indexer currently exists.
+9. **Database integration coverage is limited.** A PostgreSQL integration test
+   covers create/page/update/swap behavior, but schema migration compatibility
+   and rollback of existing installations are not verified.
+10. **No load measurements have been collected.** The k6 scenario is available,
+    but throughput/latency claims remain TODO until measured in a defined
+    environment.
+11. **No generated shared contract client is available.** The backend does not
+    yet consume a versioned ABI/client package from the contract repository.
 
 ### Low
 
-21. **Route paths are not versioned.** Existing endpoints are under `/api/...` without a `/v1` namespace.
-22. **Deployment and local development instructions are incomplete.** No Dockerfile, Compose stack, or one-command local environment is present.
-23. **README lacks a complete endpoint table and known-limitations section.** It includes a coverage badge derived from an earlier local run, not a CI-published coverage result.
-24. **Responsible disclosure contact is not explicit.** The current policy points to an organization profile rather than a named security address.
+12. **Deployment facts remain TODO.** No production service URL, contract IDs,
+    or deployment transactions are claimed.
+13. **The responsible-disclosure contact is TODO.** `SECURITY.md` needs a
+    maintainer-verified, monitored private reporting channel.
+14. **Repository operations require maintainer setup.** Branch protection,
+    GitHub Pages settings, repository topics, requested issue labels, and
+    publication of drafted issues are not changed by local source commits.
 
-## Existing validation baseline
+## Implemented controls
 
-Commands executed before changes on `review-readiness`:
+- Validated runtime settings, strict route input schemas, bounded pagination,
+  stable error envelopes, response security headers, CORS allowlisting, and
+  rate limiting.
+- Constant-time bearer-key comparison, sensitive-header log redaction, SQL
+  parameterization, and database non-negative constraints.
+- Bounded retry for transient Horizon requests and Stellar public-key checksum
+  validation.
+- `/health`, PostgreSQL-backed `/ready`, generated OpenAPI, and compatibility
+  aliases for existing `/api` consumers.
+- CI, CodeQL, weekly Dependabot, release-please, stale issue handling, and PR
+  labeler configuration.
 
-- `npm run build`: passed.
-- `npm test`: passed, 19 tests.
-- `npm run audit`: passed with no reported vulnerabilities.
+## Local verification
 
-These are local results for this checkout, not a claim about a remote CI run or a real PostgreSQL deployment.
+On 2026-12-07, the following local checks passed in this working tree:
+
+- `npm run format:check`, `npm run lint`, `npm run typecheck`, and `npm run build`.
+- `npm test`: 22 passed; one PostgreSQL integration test skipped by default.
+- `npm run test:integration`: one passed against local PostgreSQL 17.
+- `npm run test:coverage`: 88.84% statements, 76.66% branches, 86.27% functions,
+  and 90.21% lines.
+- `npm run audit`: zero reported vulnerabilities.
+- `npm run openapi:generate` followed by a no-diff check.
+- `make demo`: image built, local database seeded, and 20 HTTP/WebSocket checks
+  passed. The valid random Stellar account lookups returned the expected 404.
+- Repository working tree and reachable Git history secret scan: no Stellar
+  secret-key or recognized provider-token/private-key pattern found; no
+  non-example `.env` file found. Example/test-only API keys are not credentials.
+
+These are local results. They do not establish remote branch CI status,
+production availability, on-chain correctness, load capacity, or audit
+coverage. Remote CI remains unverified for this branch until it can be pushed.
 
 ## Required follow-up
 
-- Obtain the contract repository, event ABI, target Soroban RPC endpoint, deployment configuration, and finality/reorg requirements before implementing an event indexer or generated contract client.
-- Decide schema migration strategy for existing deployments.
-- Provide production backend URL, contract IDs, and responsible disclosure contact before release.
-- Run real PostgreSQL integration and load tests in the target deployment environment before making performance or reliability claims.
+- Agree on ABI, RPC, finality, and recovery requirements before implementing
+  verified event ingestion or a shared client.
+- Choose and test a versioned migration and rollback strategy.
+- Set production CORS, database credentials/TLS, mutation key, and Horizon
+  timeout/observability settings through the deployment environment.
+- Publish verified service/contract addresses and a monitored disclosure
+  contact only after maintainers supply them.
+- Run the documented load test in a defined target-like environment; do not
+  convert demo or CI timings into production claims.
